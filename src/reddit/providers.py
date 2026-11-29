@@ -531,6 +531,7 @@ class RedditAnonymousProvider(BaseProvider):
         
     def fetch_posts(self, subreddits: List[str]) -> List[RedditPost]:
         from src.reddit.client import (
+            _fetch_with_arctic_shift,
             _fetch_with_redlib,
             _fetch_anonymous_json,
             _fetch_with_rss
@@ -541,7 +542,7 @@ class RedditAnonymousProvider(BaseProvider):
         shuffled_subs = list(subreddits)
         random.shuffle(shuffled_subs)
         
-        pool_target = 60 if getattr(config, "COMPILATION_MODE", False) else 15
+        pool_target = 100 if getattr(config, "COMPILATION_MODE", False) else 15
         raw_posts = []
         for sub in shuffled_subs:
             # Stop when we have gathered a healthy selection pool of candidate posts
@@ -549,8 +550,11 @@ class RedditAnonymousProvider(BaseProvider):
                 break
                 
             logger.info(f"Fetching posts via Anonymous Fallbacks for r/{sub} (sort: {config.REDDIT_SORT})")
-            sub_raw = _fetch_with_redlib(sub, sort=config.REDDIT_SORT)
-            
+            sub_raw = _fetch_with_arctic_shift(sub, limit=25)
+
+            if not sub_raw:
+                sub_raw = _fetch_with_redlib(sub, sort=config.REDDIT_SORT)
+                
             if not sub_raw:
                 sub_raw = _fetch_anonymous_json(sub, config.REDDIT_SORT, config.REDDIT_TIME_FILTER)
                 

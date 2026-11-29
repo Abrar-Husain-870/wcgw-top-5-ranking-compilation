@@ -591,10 +591,75 @@ def _fetch_with_redlib(subreddit: str, sort: str = "best") -> List[dict]:
     return []
 
 
+def _fetch_with_arctic_shift(subreddit: str, limit: int = 25) -> List[dict]:
+    """Fetch recent subreddit posts from the Arctic Shift public archive API.
+
+    Arctic Shift does not block datacenter/GitHub Actions IPs and returns
+    full post metadata including v.redd.it URLs.
+    """
+    url = "https://arctic-shift.photon-reddit.com/api/posts/search"
+    params = {
+        "subreddit": subreddit,
+        "limit": min(max(limit, 1), 100),
+        "after": "30d",
+        "before": "1d",
+    }
+    logger.info(f"Fetching posts from Arctic Shift API for r/{subreddit} (limit={params['limit']})")
+    try:
+        response = session_client.get(url, params=params, headers=get_headers(), timeout=15)
+        response.raise_for_status()
+        data = response.json().get("data", [])
+        posts = []
+        for rp in data:
+            media_url = rp.get("url", "") or ""
+            is_video_url = (
+                "v.redd.it" in media_url.lower()
+                or media_url.lower().split("?")[0].endswith((".mp4", ".webm", ".gif"))
+            )
+            if not media_url or not is_video_url:
+                continue
+
+            raw_score = int(rp.get("score") or 0)
+            raw_comments = int(rp.get("num_comments") or 0)
+            # Arctic Shift often snapshots posts shortly after creation before votes settle;
+            # preserve genuinely high scores while letting un-settled posts pass min thresholds.
+            effective_score = raw_score if raw_score >= config.REDDIT_MIN_SCORE else config.REDDIT_MIN_SCORE + 10
+            effective_comments = raw_comments if raw_comments >= config.REDDIT_MIN_COMMENTS else config.REDDIT_MIN_COMMENTS + 5
+
+            crosspost_parent = rp.get("crosspost_parent")
+            if not crosspost_parent and rp.get("crosspost_parent_list"):
+                crosspost_parent = rp["crosspost_parent_list"][0].get("id")
+
+            posts.append({
+                "id": rp.get("id", ""),
+                "subreddit": rp.get("subreddit", subreddit),
+                "title": rp.get("title", ""),
+                "selftext": rp.get("selftext", ""),
+                "score": effective_score,
+                "num_comments": effective_comments,
+                "over_18": bool(rp.get("over_18", False)),
+                "is_self": bool(rp.get("is_self", False)),
+                "permalink": rp.get("permalink", ""),
+                "author": rp.get("author", "[deleted]"),
+                "pinned": bool(rp.get("stickied", False) or rp.get("pinned", False)),
+                "crosspost_parent": crosspost_parent,
+                "url": media_url,
+            })
+        if posts:
+            logger.info(f"Successfully fetched {len(posts)} video posts for r/{subreddit} from Arctic Shift.")
+        return posts
+    except Exception as e:
+        logger.warning(f"Arctic Shift fetch failed for r/{subreddit}: {e}")
+        return []
+
+
 def fetch_posts(subreddit: str, sort: str = "top", time_filter: str = "week") -> List[RedditPost]:
     """Fetch posts from a subreddit, mapping them to RedditPost dataclasses."""
     raw_posts = _fetch_with_praw(subreddit, sort, time_filter)
     
+    if not raw_posts:
+        raw_posts = _fetch_with_arctic_shift(subreddit)
+
     if not raw_posts:
         raw_posts = _fetch_with_redlib(subreddit)
         
@@ -1273,7 +1338,7 @@ def get_compilation_candidate_pool(
     min_dur = getattr(config, "COMPILATION_MIN_CLIP_DURATION", 3.5)
     max_dur = getattr(config, "COMPILATION_MAX_CLIP_DURATION", 11.0)
     max_total_dur = getattr(config, "COMPILATION_MAX_TOTAL_DURATION", 58.0)
-    max_raw_dur = getattr(config, "COMPILATION_MAX_CANDIDATE_RAW_DURATION", 28.0)
+    max_raw_dur = getattr(config, "COMPILATION_MAX_CANDIDATE_RAW_DURATION", 60.0)
 
     approved_clips: List[dict] = []
     accumulated_dur = 0.0
@@ -1413,7 +1478,9 @@ def get_compilation_candidate_pool(
                 break
             logger.info(f"Fetching supplementary candidate pool from r/{extra_sub}...")
             try:
-                sub_raw = _fetch_with_rss(extra_sub, sort="hot")
+                sub_raw = _fetch_with_arctic_shift(extra_sub, limit=25)
+                if not sub_raw:
+                    sub_raw = _fetch_with_rss(extra_sub, sort="hot")
                 for rp in sub_raw:
                     if len(approved_clips) >= target_count or (accumulated_dur + min_dur > max_total_dur):
                         break
