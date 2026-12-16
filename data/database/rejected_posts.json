@@ -54,5 +54,13 @@
     "detection_category": "Dangerous challenges",
     "reason": "The content encourages reckless driving by describing crossing multiple lanes with an Audi R8 in a manner that could be interpreted as a dangerous or illegal stunt. This falls under the \"Dangerous challenges\" category, which is disallowed for automated publishing and requires human review. The text does not contain any other prohibited content such as violence, hate speech, or sexual content.",
     "timestamp": "2026-11-04T21:32:23Z"
+  },
+  {
+    "reddit_id": "1yl7y66",
+    "subreddit": "Unexpected",
+    "risk_score": "Reject",
+    "detection_category": "Criminal instructions",
+    "reason": "The title explicitly promises instructions on how to evade or outsmart police, which is a direct instruction to facilitate criminal activity. This falls under the \"Criminal instructions\" prohibited category and is disallowed content. No other categories are relevant.",
+    "timestamp": "2026-12-16T05:08:38Z"
   }
 ]
