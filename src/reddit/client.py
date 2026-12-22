@@ -1259,7 +1259,7 @@ def get_compilation_candidate_pool(
     Candidate Pool Ingestion Engine for Top 5 Ranking Compilations:
     1. Fetches 25-40 post metadatas into memory via single provider request.
     2. Lazy-downloads clips one by one.
-    3. Strictly enforces duration bounds (3.5s - 11.0s) and accumulated total <= 58.0s.
+    3. Strictly enforces full-video duration bounds (no segment trimming) and accumulated total <= 58.0s.
     4. Probes for audio and validates Stage 1 content safety.
     5. Summarizes title to max 3 words + emoji via Groq / local fallback.
     6. Stops immediately upon reaching target_count.
@@ -1394,28 +1394,25 @@ def get_compilation_candidate_pool(
                     clip_path.unlink(missing_ok=True)
                     return None
 
-            # Smart Climax Trimming:
-            # If the video is longer than max_dur (e.g. 15s), the punchline/fail is at the END.
-            # We take the final max_dur seconds, cutting off the boring initial setup!
+            # Use full videos only (never trim into short segments)
             if raw_dur > max_dur:
-                target_dur = max_dur
-                start_time = max(0.0, raw_dur - max_dur)
-                logger.info(f"Candidate {post.id} raw duration {raw_dur:.1f}s > {max_dur:.1f}s: trimming to climax (last {target_dur:.1f}s, start: {start_time:.1f}s).")
-            else:
-                target_dur = raw_dur
-                start_time = 0.0
+                logger.info(f"Candidate {post.id} discarded: full duration {raw_dur:.1f}s exceeds max clip limit ({max_dur:.1f}s).")
+                clip_path.unlink(missing_ok=True)
+                return None
 
-            # Adapt to remaining compilation budget
             remaining_budget = max_total_dur - accumulated_dur
-            if target_dur > remaining_budget:
-                if remaining_budget >= min_dur:
-                    target_dur = remaining_budget
-                    start_time = max(0.0, raw_dur - target_dur)
-                    logger.info(f"Candidate {post.id} adapted to fit remaining compilation budget ({target_dur:.1f}s, start: {start_time:.1f}s).")
-                else:
-                    logger.info(f"Candidate {post.id} skipped: remaining budget ({remaining_budget:.1f}s) is below min clip duration ({min_dur}s).")
-                    clip_path.unlink(missing_ok=True)
-                    return None
+            remaining_slots = max(0, target_count - len(approved_clips) - 1)
+            max_allowed_for_slot = remaining_budget - (remaining_slots * min_dur)
+            if raw_dur > max_allowed_for_slot:
+                logger.info(
+                    f"Candidate {post.id} skipped: full duration {raw_dur:.1f}s exceeds "
+                    f"remaining slot budget ({max_allowed_for_slot:.1f}s of {remaining_budget:.1f}s total)."
+                )
+                clip_path.unlink(missing_ok=True)
+                return None
+
+            target_dur = raw_dur
+            start_time = 0.0
 
             # Content Safety Stage 1 Check
             if getattr(config, "ENABLE_CONTENT_SAFETY", True):
