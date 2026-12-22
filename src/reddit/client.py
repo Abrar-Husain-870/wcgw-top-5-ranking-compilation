@@ -605,10 +605,23 @@ def _fetch_with_arctic_shift(subreddit: str, limit: int = 25) -> List[dict]:
         "before": "1d",
     }
     logger.info(f"Fetching posts from Arctic Shift API for r/{subreddit} (limit={params['limit']})")
+    data = None
+    last_err = None
+    for attempt in range(2):
+        try:
+            response = session_client.get(url, params=params, headers=get_headers(), timeout=15)
+            response.raise_for_status()
+            data = response.json().get("data", [])
+            break
+        except Exception as e:
+            last_err = e
+            if attempt == 0:
+                time.sleep(1.5)
+    if data is None:
+        logger.warning(f"Arctic Shift fetch failed for r/{subreddit}: {last_err}")
+        return []
+
     try:
-        response = session_client.get(url, params=params, headers=get_headers(), timeout=15)
-        response.raise_for_status()
-        data = response.json().get("data", [])
         posts = []
         for rp in data:
             media_url = rp.get("url", "") or ""
@@ -1348,12 +1361,12 @@ def get_compilation_candidate_pool(
         if accumulated_dur + min_dur > max_total_dur:
             return None
 
-        # Animal videos quota: max 1 animal clip per compilation short unless ultra-viral
+        # Animal videos quota: max 3 animal clips per compilation short unless ultra-viral
         is_animal = post.subreddit.lower() in animal_subs
         if is_animal:
             animal_count = sum(1 for c in approved_clips if c["post"].subreddit.lower() in animal_subs)
-            if animal_count >= 1 and post.score < 15000:
-                logger.info(f"Candidate {post.id} (r/{post.subreddit}) skipped: animal quota reached (max 1 animal clip unless ultra-viral).")
+            if animal_count >= 3 and post.score < 15000:
+                logger.info(f"Candidate {post.id} (r/{post.subreddit}) skipped: animal quota reached (max 3 animal clips unless ultra-viral).")
                 return None
 
         logger.info(f"Downloading candidate clip for post {post.id} ('{post.title[:35]}...')...")
@@ -1475,7 +1488,7 @@ def get_compilation_candidate_pool(
                 break
             logger.info(f"Fetching supplementary candidate pool from r/{extra_sub}...")
             try:
-                sub_raw = _fetch_with_arctic_shift(extra_sub, limit=25)
+                sub_raw = _fetch_with_arctic_shift(extra_sub, limit=50)
                 if not sub_raw:
                     sub_raw = _fetch_with_rss(extra_sub, sort="hot")
                 for rp in sub_raw:

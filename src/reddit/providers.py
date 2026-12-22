@@ -550,7 +550,7 @@ class RedditAnonymousProvider(BaseProvider):
                 break
                 
             logger.info(f"Fetching posts via Anonymous Fallbacks for r/{sub} (sort: {config.REDDIT_SORT})")
-            sub_raw = _fetch_with_arctic_shift(sub, limit=25)
+            sub_raw = _fetch_with_arctic_shift(sub, limit=50)
 
             if not sub_raw:
                 sub_raw = _fetch_with_redlib(sub, sort=config.REDDIT_SORT)
