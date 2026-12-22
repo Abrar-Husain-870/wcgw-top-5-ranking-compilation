@@ -276,19 +276,25 @@ def _fetch_with_rss(subreddit: str, sort: str = "best") -> List[dict]:
             super().__init__()
             self.text = []
             self.images = []      # <img src="..."> URLs
+            self.videos = []      # <video>/<source src="..."> URLs
             self.link_hrefs = []  # <a href="..."> URLs
         def handle_data(self, data):
             self.text.append(data)
         def handle_starttag(self, tag, attrs):
+            import html as _html
             attrs_dict = dict(attrs)
             if tag == "img":
                 src = attrs_dict.get("src", "")
                 if src:
-                    self.images.append(src)
+                    self.images.append(_html.unescape(src))
+            elif tag in ("iframe", "video", "source"):
+                src = attrs_dict.get("src", "")
+                if src:
+                    self.videos.append(_html.unescape(src))
             elif tag == "a":
                 href = attrs_dict.get("href", "")
                 if href:
-                    self.link_hrefs.append(href)
+                    self.link_hrefs.append(_html.unescape(href))
         def get_text(self):
             return "".join(self.text)
 
@@ -400,7 +406,7 @@ def _fetch_with_rss(subreddit: str, sort: str = "best") -> List[dict]:
                     if author.startswith("/u/"):
                         author = author[3:]
                         
-                    html_content = item.get("description", "") or item.get("content", "")
+                    html_content = f"{item.get('content', '')}\n{item.get('description', '')}".strip()
                     
                     extractor = HTMLTextExtractor()
                     extractor.feed(html_content)
@@ -409,31 +415,46 @@ def _fetch_with_rss(subreddit: str, sort: str = "best") -> List[dict]:
                     image_url = ""
                     valid_media_extensions = ('.mp4', '.webm', '.gif', '.png', '.jpg', '.jpeg', '.webp')
                     
-                    for href in extractor.link_hrefs:
-                        href_lower = href.lower().split("?")[0]
-                        if "v.redd.it" in href_lower:
-                            image_url = href
+                    for v_url in extractor.videos:
+                        v_lower = v_url.lower().split("?")[0]
+                        if "packaged-media.redd.it" in v_lower or "v.redd.it" in v_lower or v_lower.endswith(('.mp4', '.webm', '.gif')):
+                            image_url = v_url
                             break
-                        if ("i.redd.it" in href_lower or "i.imgur.com" in href_lower or "preview.redd.it" in href_lower):
-                            if any(href_lower.endswith(ext) for ext in valid_media_extensions):
-                                image_url = href.split("?")[0]
+                    
+                    if not image_url:
+                        for href in extractor.link_hrefs:
+                            href_lower = href.lower().split("?")[0]
+                            if "v.redd.it" in href_lower or "packaged-media.redd.it" in href_lower:
+                                image_url = href
                                 break
+                            if ("i.redd.it" in href_lower or "i.imgur.com" in href_lower or "preview.redd.it" in href_lower):
+                                if any(href_lower.endswith(ext) for ext in valid_media_extensions):
+                                    image_url = href.split("?")[0]
+                                    break
                                 
                     if not image_url:
-                        vredd_patterns = _re.findall(
-                            r'https?://v\.redd\.it/[a-zA-Z0-9]+',
+                        import html as _html
+                        pkg_patterns = _re.findall(
+                            r'https?://packaged-media\.redd\.it/[^\s"<>]+',
                             html_content
                         )
-                        if vredd_patterns:
-                            image_url = vredd_patterns[0]
+                        if pkg_patterns:
+                            image_url = _html.unescape(pkg_patterns[0])
                         else:
-                            direct_patterns = _re.findall(
-                                r'https?://(?:i\.redd\.it|i\.imgur\.com|preview\.redd\.it)/[^\s"<>?]+?(?:\.mp4|\.webm|\.gif|\.png|\.jpg|\.jpeg|\.webp)',
-                                html_content,
-                                _re.IGNORECASE
+                            vredd_patterns = _re.findall(
+                                r'https?://v\.redd\.it/[a-zA-Z0-9]+',
+                                html_content
                             )
-                            if direct_patterns:
-                                image_url = direct_patterns[0]
+                            if vredd_patterns:
+                                image_url = vredd_patterns[0]
+                            else:
+                                direct_patterns = _re.findall(
+                                    r'https?://(?:i\.redd\.it|i\.imgur\.com|preview\.redd\.it)/[^\s"<>?]+?(?:\.mp4|\.webm|\.gif|\.png|\.jpg|\.jpeg|\.webp)',
+                                    html_content,
+                                    _re.IGNORECASE
+                                )
+                                if direct_patterns:
+                                    image_url = direct_patterns[0]
                             
                     if not image_url:
                         continue
@@ -740,7 +761,7 @@ def filter_post(post: RedditPost, processed_ids: Set[str]) -> Optional[str]:
         if is_image:
             return "Image post (ONLY_VIDEOS is enabled)"
             
-    is_reddit_hosted = "v.redd.it" in post.media_url.lower() or "reddit.com" in post.media_url.lower() or "/vid/" in post.media_url.lower() or "safereddit.com" in post.media_url.lower() or "redlib" in post.media_url.lower()
+    is_reddit_hosted = "v.redd.it" in post.media_url.lower() or "packaged-media.redd.it" in post.media_url.lower() or "reddit.com" in post.media_url.lower() or "/vid/" in post.media_url.lower() or "safereddit.com" in post.media_url.lower() or "redlib" in post.media_url.lower()
     
     is_rss = getattr(post, "is_rss", False)
     if not is_rss and config.ONLY_REDDIT_HOSTED and not is_reddit_hosted:

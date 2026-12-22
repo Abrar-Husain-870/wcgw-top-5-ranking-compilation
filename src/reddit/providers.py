@@ -166,6 +166,8 @@ class RedditRSSProvider(BaseProvider):
                             break
                     except Exception as e:
                         logger.debug(f"Failed to fetch dynamic RSS for r/{sub} from proxy ({name}): {e}")
+                import time
+                time.sleep(0.5)
                         
             if not posts:
                 logger.error("All dynamic RSS fetches failed or returned no posts.")
@@ -190,15 +192,15 @@ class RedditRSSProvider(BaseProvider):
                 if tag == "img":
                     src = attrs_dict.get("src", "")
                     if src:
-                        self.images.append(src)
-                elif tag == "iframe":
+                        self.images.append(html.unescape(src))
+                elif tag in ("iframe", "video", "source"):
                     src = attrs_dict.get("src", "")
                     if src:
-                        self.videos.append(src)
+                        self.videos.append(html.unescape(src))
                 elif tag == "a":
                     href = attrs_dict.get("href", "")
                     if href:
-                        self.links.append(href)
+                        self.links.append(html.unescape(href))
             def get_text(self):
                 return "".join(self.text)
 
@@ -225,8 +227,11 @@ class RedditRSSProvider(BaseProvider):
                 if author.startswith("/u/"):
                     author = author[3:]
                     
-                # 5. Content HTML
-                desc_html = item.get("content_html", "") if proxy_type == "feed2json" else (item.get("description", "") or item.get("content", ""))
+                # 5. Content HTML (rss2json puts <video><source> in 'content', while 'description' only has Comments link)
+                if proxy_type == "feed2json":
+                    desc_html = item.get("content_html", "")
+                else:
+                    desc_html = f"{item.get('content', '')}\n{item.get('description', '')}".strip()
                 
                 # 6. Extract selftext and media URLs
                 extractor = HTMLTextExtractor()
@@ -238,33 +243,48 @@ class RedditRSSProvider(BaseProvider):
                 media_url = ""
                 valid_media_extensions = ('.mp4', '.webm', '.gif', '.png', '.jpg', '.jpeg', '.webp')
                 
-                # Check link hrefs first
-                for href in extractor.links:
-                    href_lower = href.lower().split("?")[0]
-                    if "v.redd.it" in href_lower:
-                        media_url = href
+                # Check <video>/<source> tags first (e.g. packaged-media.redd.it muxed MP4s)
+                for v_url in extractor.videos:
+                    v_lower = v_url.lower().split("?")[0]
+                    if "packaged-media.redd.it" in v_lower or "v.redd.it" in v_lower or v_lower.endswith(('.mp4', '.webm', '.gif')):
+                        media_url = v_url
                         break
-                    if ("i.redd.it" in href_lower or "i.imgur.com" in href_lower or "preview.redd.it" in href_lower):
-                        if any(href_lower.endswith(ext) for ext in valid_media_extensions):
-                            media_url = href.split("?")[0]
+                
+                # Check link hrefs next
+                if not media_url:
+                    for href in extractor.links:
+                        href_lower = href.lower().split("?")[0]
+                        if "v.redd.it" in href_lower or "packaged-media.redd.it" in href_lower:
+                            media_url = href
                             break
+                        if ("i.redd.it" in href_lower or "i.imgur.com" in href_lower or "preview.redd.it" in href_lower):
+                            if any(href_lower.endswith(ext) for ext in valid_media_extensions):
+                                media_url = href.split("?")[0]
+                                break
                             
                 # Fallback: regex scan
                 if not media_url and desc_html:
-                    vredd_patterns = re.findall(
-                        r'https?://v\.redd\.it/[a-zA-Z0-9]+',
+                    pkg_patterns = re.findall(
+                        r'https?://packaged-media\.redd\.it/[^\s"<>]+',
                         desc_html
                     )
-                    if vredd_patterns:
-                        media_url = vredd_patterns[0]
+                    if pkg_patterns:
+                        media_url = html.unescape(pkg_patterns[0])
                     else:
-                        direct_patterns = re.findall(
-                            r'https?://(?:i\.redd\.it|i\.imgur\.com|preview\.redd\.it)/[^\s"<>?]+?(?:\.mp4|\.webm|\.gif|\.png|\.jpg|\.jpeg|\.webp)',
-                            desc_html,
-                            re.IGNORECASE
+                        vredd_patterns = re.findall(
+                            r'https?://v\.redd\.it/[a-zA-Z0-9]+',
+                            desc_html
                         )
-                        if direct_patterns:
-                            media_url = direct_patterns[0]
+                        if vredd_patterns:
+                            media_url = vredd_patterns[0]
+                        else:
+                            direct_patterns = re.findall(
+                                r'https?://(?:i\.redd\.it|i\.imgur\.com|preview\.redd\.it)/[^\s"<>?]+?(?:\.mp4|\.webm|\.gif|\.png|\.jpg|\.jpeg|\.webp)',
+                                desc_html,
+                                re.IGNORECASE
+                            )
+                            if direct_patterns:
+                                media_url = direct_patterns[0]
                         
                 if not media_url:
                     continue
