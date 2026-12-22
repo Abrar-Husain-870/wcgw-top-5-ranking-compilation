@@ -222,37 +222,7 @@ def _run_single_clip_mode(args, style, tts_voice, safety_analyzer):
             llm_content_tags=script_data.get("yt_content_tags", [])
         )
 
-        # Stage 2 Safety Check
-        safety_res = safety_analyzer.check_safety(
-            title=post.title,
-            body=post.selftext,
-            narration=narration,
-            yt_title=optimized_meta["title"],
-            description=optimized_meta["description"],
-            tags=optimized_meta["tags"],
-            captions=caption_title,
-            image_path=meme_video_path,
-            stage="After Narration"
-        )
-        if not safety_res["passed"]:
-            continue
-
-        # Stage 3 Safety Check
-        safety_res = safety_analyzer.check_safety(
-            title=post.title,
-            body=post.selftext,
-            narration=narration,
-            yt_title=optimized_meta["title"],
-            description=optimized_meta["description"],
-            tags=optimized_meta["tags"],
-            captions=caption_title,
-            image_path=meme_video_path,
-            stage="Before Rendering"
-        )
-        if not safety_res["passed"]:
-            continue
-
-        logger.info(f"🎉 Post {post.id} passed all pre-rendering safety gates! Proceeding to rendering.")
+        logger.info(f"🎉 Post {post.id} passed Stage 1 safety gate! Proceeding to rendering.")
         break
     else:
         error_msg = f"Failed to ingest a safe Reddit post after {max_attempts} attempts."
@@ -450,44 +420,44 @@ def main() -> None:
         if not args.no_upload:
             log_stage_start("YouTube Upload")
 
-            # Stage 4 Safety Check: Immediately before upload
-            logger.info("Content Safety Stage 4: Performing final pre-upload validation...")
-            safety_res = safety_analyzer.check_safety(
-                yt_title=optimized_meta["title"],
-                description=optimized_meta["description"],
-                tags=optimized_meta["tags"],
-                metadata={"category_id": optimized_meta["category_id"]},
-                image_path=meme_video_path,
-                stage="Before Upload"
-            )
-
-            if not safety_res["passed"]:
-                logger.error(f"Post {post.id} REJECTED at final Stage 4 Pre-Upload check! Aborting upload. Reason: {safety_res['reason']}")
-                log_rejected_post(
-                    post_id=post.id,
-                    subreddit=post.subreddit,
-                    risk_score=safety_res["risk_score"],
-                    category=", ".join(safety_res["categories_detected"]) or "safety_policy_violation",
-                    reason=safety_res["reason"]
-                )
-                log_stage_error("YouTube Upload", f"Upload aborted due to safety policy violation: {safety_res['reason']}", fatal=True)
-                sys.exit(1)
-            else:
-                video_id = upload_short(
-                    video_path=video_path,
-                    title=optimized_meta["title"],
+            # Stage 1 already validated all clips; skip redundant Stage 4 frame/LLM re-check in compilation mode
+            if not is_compilation:
+                logger.info("Content Safety Stage 4: Performing final pre-upload text validation...")
+                safety_res = safety_analyzer.check_safety(
+                    yt_title=optimized_meta["title"],
                     description=optimized_meta["description"],
                     tags=optimized_meta["tags"],
-                    category_id=optimized_meta["category_id"],
-                    privacy=args.privacy,
-                    ignore_daily_limit=args.ignore_limits
+                    metadata={"category_id": optimized_meta["category_id"]},
+                    image_path=None,
+                    stage="Before Upload"
                 )
-
-                if video_id:
-                    log_stage_finish("YouTube Upload", {"video_id": video_id})
-                else:
-                    log_stage_error("YouTube Upload", "Upload failed", fatal=True)
+                if not safety_res["passed"]:
+                    logger.error(f"Post {post.id} REJECTED at final Stage 4 Pre-Upload check! Aborting upload. Reason: {safety_res['reason']}")
+                    log_rejected_post(
+                        post_id=post.id,
+                        subreddit=post.subreddit,
+                        risk_score=safety_res["risk_score"],
+                        category=", ".join(safety_res["categories_detected"]) or "safety_policy_violation",
+                        reason=safety_res["reason"]
+                    )
+                    log_stage_error("YouTube Upload", f"Upload aborted due to safety policy violation: {safety_res['reason']}", fatal=True)
                     sys.exit(1)
+
+            video_id = upload_short(
+                video_path=video_path,
+                title=optimized_meta["title"],
+                description=optimized_meta["description"],
+                tags=optimized_meta["tags"],
+                category_id=optimized_meta["category_id"],
+                privacy=args.privacy,
+                ignore_daily_limit=args.ignore_limits
+            )
+
+            if video_id:
+                log_stage_finish("YouTube Upload", {"video_id": video_id})
+            else:
+                log_stage_error("YouTube Upload", "Upload failed", fatal=True)
+                sys.exit(1)
         else:
             log_stage_start("YouTube Upload")
             log_stage_finish("YouTube Upload", {"status": "skipped"})

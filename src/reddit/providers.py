@@ -137,7 +137,7 @@ class RedditRSSProvider(BaseProvider):
             shuffled_subs = list(subreddits)
             random.shuffle(shuffled_subs)
             
-            pool_target = 60 if getattr(config, "COMPILATION_MODE", False) else 15
+            pool_target = 25 if getattr(config, "COMPILATION_MODE", False) else 15
             for sub in shuffled_subs:
                 # Stop when we have gathered a healthy selection pool of candidate posts
                 if len(posts) >= pool_target:
@@ -167,7 +167,7 @@ class RedditRSSProvider(BaseProvider):
                     except Exception as e:
                         logger.debug(f"Failed to fetch dynamic RSS for r/{sub} from proxy ({name}): {e}")
                 import time
-                time.sleep(0.5)
+                time.sleep(1.0)
                         
             if not posts:
                 logger.error("All dynamic RSS fetches failed or returned no posts.")

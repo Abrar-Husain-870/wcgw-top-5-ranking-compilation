@@ -1331,7 +1331,7 @@ def get_compilation_candidate_pool(
                 reason = filter_post(post, processed_ids)
                 if reason is None:
                     valid_candidates_in_ram.append(post)
-            min_pool_target = max(50, target_count * 10)
+            min_pool_target = max(20, target_count * 4)
             if len(valid_candidates_in_ram) >= min_pool_target:
                 logger.info(f"✔ Provider {provider.name()} yielded {len(valid_candidates_in_ram)} candidate posts in RAM.")
                 break
