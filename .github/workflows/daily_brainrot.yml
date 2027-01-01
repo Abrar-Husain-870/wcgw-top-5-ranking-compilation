@@ -98,6 +98,7 @@ jobs:
 
       # ── 6. Run the Pipeline ──────────────────────────────────────────────────
       - name: Run Reddit Shorts Pipeline
+        id: run_pipeline
         env:
           # ── Reddit (optional — leave blank to use anonymous RSS fallback) ──
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
@@ -179,9 +180,21 @@ jobs:
       # so the next run knows which posts have been used and tracks daily limits.
       - name: Commit database updates
         if: always()
+        env:
+          VIDEO_UPLOADED: ${{ steps.run_pipeline.outputs.video_uploaded }}
+          PIPELINE_OUTCOME: ${{ steps.run_pipeline.outcome }}
+          GIT_USER_NAME: ${{ secrets.GIT_USER_NAME }}
+          GIT_USER_EMAIL: ${{ secrets.GIT_USER_EMAIL }}
         run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ "$VIDEO_UPLOADED" = "true" ] && [ "$PIPELINE_OUTCOME" = "success" ] && [ -n "$GIT_USER_EMAIL" ]; then
+            git config user.name  "${GIT_USER_NAME:-Abrar-Husain-870}"
+            git config user.email "$GIT_USER_EMAIL"
+            COMMIT_MSG="feat(bot): publish YouTube Short & update database [skip ci]"
+          else
+            git config user.name  "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            COMMIT_MSG="chore(bot): update tracking database [skip ci]"
+          fi
 
           # Stage all database tracking files, not the generated video
           git add data/database/*.json || true
@@ -190,6 +203,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No database changes to commit."
           else
-            git commit -m "chore(bot): update tracking database [skip ci]"
+            git commit -m "$COMMIT_MSG"
+            git pull --rebase origin main || git rebase --abort || true
             git push
           fi

@@ -1323,13 +1323,20 @@ def get_compilation_candidate_pool(
     providers.append(RedditAnonymousProvider())
 
     valid_candidates_in_ram: List[RedditPost] = []
+    seen_candidate_ids: Set[str] = set()
+    seen_candidate_urls: Set[str] = set()
     for provider in providers:
         logger.info(f"[Compilation] Fetching candidate pool via provider: {provider.name()}")
         try:
             posts = provider.fetch_posts(subreddits)
             for post in posts:
+                if post.id in seen_candidate_ids or (post.media_url and post.media_url in seen_candidate_urls):
+                    continue
                 reason = filter_post(post, processed_ids)
                 if reason is None:
+                    seen_candidate_ids.add(post.id)
+                    if post.media_url:
+                        seen_candidate_urls.add(post.media_url)
                     valid_candidates_in_ram.append(post)
             min_pool_target = max(20, target_count * 4)
             if len(valid_candidates_in_ram) >= min_pool_target:
@@ -1380,6 +1387,14 @@ def get_compilation_candidate_pool(
     def _eval_candidate(post: RedditPost) -> Optional[dict]:
         nonlocal accumulated_dur
         if accumulated_dur + min_dur > max_total_dur:
+            return None
+
+        # Never repeat the same clip within the same compilation video
+        if any(
+            c["post"].id == post.id or (post.media_url and c["post"].media_url == post.media_url)
+            for c in approved_clips
+        ):
+            logger.info(f"Candidate {post.id} skipped: already included in this compilation.")
             return None
 
         # Animal videos quota: max 3 animal clips per compilation short unless ultra-viral

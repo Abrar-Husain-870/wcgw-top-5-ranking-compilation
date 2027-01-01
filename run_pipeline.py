@@ -8,6 +8,7 @@ Robust error handling ensures the pipeline completes even if APIs fail.
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import sys
 import threading
@@ -401,16 +402,10 @@ def main() -> None:
                 log_stage_error("Video Rendering", e, fatal=True)
                 sys.exit(1)
 
-            # Step 4: Update Database with all candidate IDs
-            log_stage_start("Database Update")
-            for item in candidates:
-                p = item["post"]
-                save_processed_id(p.id, p.subreddit)
-            log_stage_finish("Database Update", {"saved_posts": len(candidates)})
-
             meme_video_path = candidates[0]["video_path"]
             post = candidates[0]["post"]
         else:
+            candidates = []
             video_path, optimized_meta, meme_video_path, post = _run_single_clip_mode(
                 args, style, tts_voice, safety_analyzer
             )
@@ -455,12 +450,24 @@ def main() -> None:
 
             if video_id:
                 log_stage_finish("YouTube Upload", {"video_id": video_id})
+                github_output = os.environ.get("GITHUB_OUTPUT")
+                if github_output:
+                    with open(github_output, "a", encoding="utf-8") as gh_out:
+                        gh_out.write("video_uploaded=true\n")
             else:
                 log_stage_error("YouTube Upload", "Upload failed", fatal=True)
                 sys.exit(1)
         else:
             log_stage_start("YouTube Upload")
             log_stage_finish("YouTube Upload", {"status": "skipped"})
+
+        # Persist compilation candidate IDs only after upload succeeds (or --no-upload)
+        if is_compilation and candidates:
+            log_stage_start("Database Update")
+            for item in candidates:
+                p = item["post"]
+                save_processed_id(p.id, p.subreddit)
+            log_stage_finish("Database Update", {"saved_posts": len(candidates)})
 
         # ── Step 9: Instagram Reels Guide ────────────────────
         print()

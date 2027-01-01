@@ -150,24 +150,32 @@ class RedditRSSProvider(BaseProvider):
                     ("rss2json", f"https://api.rss2json.com/v1/api.json?rss_url={encoded_url}")
                 ]
                 
+                import time
                 success = False
                 for name, proxy_url in proxies:
-                    try:
-                        r = session_client.get(proxy_url, headers=get_headers(), timeout=10)
-                        r.raise_for_status()
-                        data = r.json()
-                        
-                        items = data.get("items", [])
-                        feed_posts = self._parse_rss_json_content(items, name)
-                        if feed_posts:
-                            logger.info(f"🎉 Successfully fetched {len(feed_posts)} posts for r/{sub} from dynamic RSS proxy ({name})")
-                            posts.extend(feed_posts)
-                            success = True
+                    for attempt in range(2):
+                        try:
+                            r = session_client.get(proxy_url, headers=get_headers(), timeout=10)
+                            if r.status_code == 429 and attempt == 0:
+                                logger.debug(f"Dynamic RSS proxy ({name}) rate-limited (429) for r/{sub}. Waiting 4s to retry...")
+                                time.sleep(4.0)
+                                continue
+                            r.raise_for_status()
+                            data = r.json()
+                            
+                            items = data.get("items", [])
+                            feed_posts = self._parse_rss_json_content(items, name)
+                            if feed_posts:
+                                logger.info(f"🎉 Successfully fetched {len(feed_posts)} posts for r/{sub} from dynamic RSS proxy ({name})")
+                                posts.extend(feed_posts)
+                                success = True
                             break
-                    except Exception as e:
-                        logger.debug(f"Failed to fetch dynamic RSS for r/{sub} from proxy ({name}): {e}")
-                import time
-                time.sleep(1.0)
+                        except Exception as e:
+                            logger.debug(f"Failed to fetch dynamic RSS for r/{sub} from proxy ({name}): {e}")
+                            break
+                    if success:
+                        break
+                time.sleep(2.0)
                         
             if not posts:
                 logger.error("All dynamic RSS fetches failed or returned no posts.")
